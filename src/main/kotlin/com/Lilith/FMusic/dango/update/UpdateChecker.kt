@@ -30,7 +30,7 @@ object UpdateChecker {
     class Info(val version: String, val page: String, val download: String)
 
     /** 移植后查的是 FMusic 自己的 release（原 DangoMusic 仓库的那个已经不代表我们的版本号了） */
-    const val GITHUB_LATEST = "https://api.github.com/repos/czqwq/FMusic/releases/latest"
+    const val GITHUB_LATEST = "https://api.github.com/repos/YileinaPiFa/FMusic/releases/latest"
     private const val CACHE_MS = 12 * 60 * 60_000L
     /** 进游戏后等多久再查（客户端 tick，20 个一秒），别和启动时的加载抢网络 */
     private const val START_DELAY_TICKS = 200

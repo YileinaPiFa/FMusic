@@ -2,7 +2,7 @@ name: Report Bug (报告 Bug)
 description: "Report a crash, mod conflict, or any other type of bug. (报告崩溃、模组冲突或任何其他类型的 Bug。)"
 labels:
   - "bug"
-assignees: czqwq
+assignees: YileinaPiFa
 body:
   - type: input
     id: pack_version
