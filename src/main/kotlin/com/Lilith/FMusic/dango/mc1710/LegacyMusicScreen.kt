@@ -88,6 +88,8 @@ class LegacyMusicScreen(
 
     override fun mouseClicked(mouseX: Int, mouseY: Int, mouseButton: Int) {
         screen.mouseClicked(mouseButton)
+        // 立刻同步焦点，消除点击输入框到下一帧 drawScreen 之间的 1 帧竞态窗口
+        LegacyTextInput.setFocused(screen.textInputActive)
     }
 
     override fun mouseClickMove(mouseX: Int, mouseY: Int, clickedMouseButton: Int, timeSinceLastClick: Long) {
@@ -107,11 +109,13 @@ class LegacyMusicScreen(
     }
 
     override fun keyTyped(typedChar: Char, keyCode: Int) {
+        LegacyTextInput.setFocused(screen.textInputActive)
         // SDL 文本输入开着的时候，可打印字符会同时从"按键事件"和"TextEvent"两条路进来：
-        // 只认 TextEvent（ModularUI2 的输入框也是这么处理的），否则英文会输入两遍。
+        // 只认 TextEvent（ModularUI2 的输入框也是这么处理的），否则英文/切换输入法会输入两遍。
         // 回车 / Esc / 退格 / Ctrl 组合这类控制键不受影响，照旧按 keyCode 走。
-        if (LegacyTextInput.textEventsActive && Keys.isAllowedChar(typedChar)) return
+        if ((LegacyTextInput.textEventsActive || (LegacyTextInput.focused && LegacyTextInput.hasLwjgl3ifyListener)) && Keys.isAllowedChar(typedChar)) return
         screen.keyTyped(typedChar, keyCode)
+        LegacyTextInput.setFocused(screen.textInputActive)
     }
 
     override fun handleKeyboardInput() {

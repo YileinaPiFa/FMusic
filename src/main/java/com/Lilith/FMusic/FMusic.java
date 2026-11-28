@@ -13,7 +13,7 @@ import cpw.mods.fml.common.event.FMLServerStartedEvent;
 import cpw.mods.fml.common.event.FMLServerStartingEvent;
 import cpw.mods.fml.common.event.FMLServerStoppingEvent;
 
-@Mod(modid = FMusic.MODID, version = Tags.VERSION, name = "FMusic F2.9.0V2", acceptedMinecraftVersions = "[1.7.10]")
+@Mod(modid = FMusic.MODID, version = Tags.VERSION, name = "FMusic F2.9.0V3", acceptedMinecraftVersions = "[1.7.10]")
 public class FMusic {
     // Code base on Allmusic
     // Tech support version for GTNH

@@ -797,29 +797,40 @@ object MusicPlayer {
                 val len = frame.length
                 val pcm = frame.samples
 
-                // 鼓点：低频（底鼓）能量比最近一秒的平均值突然高出很多
+                // 鼓点：按固定子窗口 (~23ms) 分段计算低频（底鼓）能量，
+                // 避免 FLAC 等大块帧 (~93ms) 把瞬态鼓点平均稀释导致自动 BPM 锁定失败。
                 val frameMs = frame.durationMs
                 val ch = frame.channels.coerceAtLeast(1)
-                var energy = 0f
-                var k = 0
-                while (k + ch - 1 < len) {
-                    var mono = 0f
-                    for (c in 0 until ch) mono += pcm[k + c].toFloat()
-                    mono /= ch * 32768f
-                    lowPass += (mono - lowPass) * 0.04f
-                    energy += lowPass * lowPass
-                    k += ch
-                }
-                energy /= (len / ch).coerceAtLeast(1)
-                if (avgEnergy > 0f && energy > avgEnergy * 1.7f && energy > 2e-4f && decodedMs - lastBeatMs > 170f) {
-                    val strength = ((energy / avgEnergy - 1.7f) / 2f + 0.45f).coerceIn(0f, 1f)
-                    synchronized(beats) {
-                        beats.addLast(Beat(decodedMs.toLong(), strength))
-                        while (beats.size > 48) beats.removeFirst()
+                val totalSamples = len / ch
+                val subSamples = (frame.rate / 43).coerceIn(256, 2048)
+                var samplePos = 0
+                while (samplePos < totalSamples) {
+                    val count = (totalSamples - samplePos).coerceAtMost(subSamples)
+                    var energy = 0f
+                    var k = samplePos * ch
+                    val end = (samplePos + count) * ch
+                    while (k + ch - 1 < end) {
+                        var mono = 0f
+                        for (c in 0 until ch) mono += pcm[k + c].toFloat()
+                        mono /= ch * 32768f
+                        lowPass += (mono - lowPass) * 0.04f
+                        energy += lowPass * lowPass
+                        k += ch
                     }
-                    lastBeatMs = decodedMs
+                    energy /= count.coerceAtLeast(1)
+                    val subMs = count * 1000f / frame.rate.coerceAtLeast(1)
+                    val atMs = decodedMs + samplePos * 1000f / frame.rate.coerceAtLeast(1)
+                    if (avgEnergy > 0f && energy > avgEnergy * 1.7f && energy > 2e-4f && atMs - lastBeatMs > 170f) {
+                        val strength = ((energy / avgEnergy - 1.7f) / 2f + 0.45f).coerceIn(0f, 1f)
+                        synchronized(beats) {
+                            beats.addLast(Beat(atMs.toLong(), strength))
+                            while (beats.size > 48) beats.removeFirst()
+                        }
+                        lastBeatMs = atMs
+                    }
+                    avgEnergy = if (avgEnergy == 0f) energy else avgEnergy + (energy - avgEnergy) * (subMs / 1000f).coerceAtMost(1f)
+                    samplePos += count
                 }
-                avgEnergy = if (avgEnergy == 0f) energy else avgEnergy + (energy - avgEnergy) * (frameMs / 1000f).coerceAtMost(1f)
                 decodedMs += frameMs
                 // 音量均衡、环境音效（水下变闷、洞穴回声……）在鼓点检测之后加，不影响节奏判断
                 val gain = trackGain

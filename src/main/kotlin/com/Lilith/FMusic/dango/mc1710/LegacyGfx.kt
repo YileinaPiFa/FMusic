@@ -250,11 +250,24 @@ object LegacyWorld : WorldView {
 
     override fun cameraAngles(): com.Lilith.FMusic.dango.gfx.ViewAngles {
         // 在任何歌词变换和发光绘制之前只读一次，保留睡觉时原版附加的镜头旋转。
+        // 若 Iris/光影后处理重置了 MODELVIEW 矩阵（变成单位阵等非世界视角矩阵），回退到 RenderManager 视角。
+        val fallback = com.Lilith.FMusic.dango.gfx.ViewAngles(RenderManager.instance.playerViewY, RenderManager.instance.playerViewX)
         viewMatrix.clear()
         GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, viewMatrix)
+        val m0 = viewMatrix.get(0)
+        val m5 = viewMatrix.get(5)
+        val m10 = viewMatrix.get(10)
+        val m2 = viewMatrix.get(2)
+        val m6 = viewMatrix.get(6)
+        // 如果 MODELVIEW 接近单位阵，但玩家实际并非正朝 (0, 0)，说明当前矩阵不是世界相机矩阵
+        val looksIdentity = kotlin.math.abs(m0 - 1f) < 1e-4f && kotlin.math.abs(m5 - 1f) < 1e-4f &&
+            kotlin.math.abs(m10 - 1f) < 1e-4f && kotlin.math.abs(m2) < 1e-4f && kotlin.math.abs(m6) < 1e-4f
+        if (looksIdentity && (kotlin.math.abs(fallback.yaw % 360f) > 1f || kotlin.math.abs(fallback.pitch) > 1f)) {
+            return fallback
+        }
         return com.Lilith.FMusic.dango.gfx.ViewAngles.fromViewBack(
-            viewMatrix.get(2).toDouble(), viewMatrix.get(6).toDouble(), viewMatrix.get(10).toDouble(),
-        ) ?: com.Lilith.FMusic.dango.gfx.ViewAngles(RenderManager.instance.playerViewY, RenderManager.instance.playerViewX)
+            m2.toDouble(), m6.toDouble(), m10.toDouble(),
+        ) ?: fallback
     }
 
     override fun begin() {

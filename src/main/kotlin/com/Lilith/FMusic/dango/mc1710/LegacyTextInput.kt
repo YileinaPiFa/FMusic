@@ -115,7 +115,10 @@ object LegacyTextInput {
      * 只有真正打开成功（[begun]，而 [begun] 又要求已经订阅到文本事件）才为真 ——
      * 半套生效比不生效更糟，所以这两件事严格绑在一起。
      */
-    val textEventsActive: Boolean get() = begun && listener != null
+    val textEventsActive: Boolean get() = begun && registeredProxy != null
+
+    /** lwjgl3ify 文本监听器是否已就绪（用于防止切输入法或首帧竞态时按键与 TextEvent 双发） */
+    val hasLwjgl3ifyListener: Boolean get() = registeredProxy != null
 
     /**
      * 有没有输入框在打字。每帧调一次即可：内部只在状态变化时真的去开关 SDL 文本输入，
@@ -138,7 +141,7 @@ object LegacyTextInput {
     private fun begin() {
         if (begun) return
         // 收不到 TextEvent 就绝不打开 SDL 文本输入：开了只会让每个字符多进来一遍
-        if (listener == null) return
+        if (registeredProxy == null) return
         val m = beginMethod ?: return
         begun = try {
             m.invoke(null)
@@ -162,10 +165,10 @@ object LegacyTextInput {
 
     // ---------------------------------------------------------------- 文本事件订阅
 
-    /** 注册进 lwjgl3ify 的监听器（是一个代理对象），界面关掉时要移除，所以得存着 */
-    private var listener: Any? = null
+    /** 注册进 lwjgl3ify 的进程级单例代理，避免反复 add/remove 导致旧监听器残留叠加 */
+    private var registeredProxy: Any? = null
 
-    /** 当前订阅者；[unsubscribe] 会清掉，避免界面对象被这个全局监听器一直引用着 */
+    /** 当前订阅者；[unsubscribe] 会清掉，避免界面对象被全局监听器一直引用着 */
     private var onText: ((String) -> Unit)? = null
 
     /**
@@ -176,7 +179,10 @@ object LegacyTextInput {
      */
     fun subscribe(callback: (String) -> Unit): Boolean {
         onText = callback
-        if (listener != null) return true
+        if (registeredProxy != null) {
+            if (focused) begin()
+            return true
+        }
         val iface = listenerType ?: return false
         val add = addListenerMethod ?: return false
         val field = textField ?: return false
@@ -185,20 +191,23 @@ object LegacyTextInput {
                 when (m.name) {
                     // 输入法 / 普通按键提交的文本：SDL 已经把整段给你了
                     "onTextEvent" -> {
-                        val event = args?.firstOrNull()
-                        val text = if (event == null) null else try {
-                            field.get(event) as? String
-                        } catch (_: Throwable) {
-                            null
+                        if (focused) {
+                            val event = args?.firstOrNull()
+                            val text = if (event == null) null else try {
+                                field.get(event) as? String
+                            } catch (_: Throwable) {
+                                null
+                            }
+                            if (!text.isNullOrEmpty()) onText?.invoke(text)
                         }
-                        if (!text.isNullOrEmpty()) onText?.invoke(text)
+                        null
                     }
-                    // Proxy 必须自己实现这三个 Object 方法
+                    // Proxy 必须正确返回这三个 Object 方法的结果，否则 equals/hashCode 拆箱必抛 NPE
                     "hashCode" -> System.identityHashCode(self)
                     "equals" -> self === args?.firstOrNull()
                     "toString" -> "FMusicTextInput"
+                    else -> null
                 }
-                null
             })
         } catch (t: Throwable) {
             warnOnce(t)
@@ -206,7 +215,7 @@ object LegacyTextInput {
         }
         return try {
             add.invoke(null, proxy)
-            listener = proxy
+            registeredProxy = proxy
             // 界面已经停在输入框上时（先 setFocused 后 subscribe 的顺序）补一次打开
             if (focused) begin()
             true
@@ -216,19 +225,10 @@ object LegacyTextInput {
         }
     }
 
-    /** 取消订阅（界面关闭时调用）：先把 SDL 文本输入关掉，再撤监听器 */
+    /** 取消订阅（界面关闭时调用）：关掉 SDL 文本输入并清掉当前界面回调（单例代理复用，永不重复注册） */
     fun unsubscribe() {
         end()
-        val proxy = listener
-        listener = null
         onText = null
-        if (proxy == null) return
-        val remove = removeListenerMethod ?: return
-        try {
-            remove.invoke(null, proxy)
-        } catch (t: Throwable) {
-            warnOnce(t)
-        }
     }
 
     // ---------------------------------------------------------------- 纯 LWJGL 2：输入法组字结果

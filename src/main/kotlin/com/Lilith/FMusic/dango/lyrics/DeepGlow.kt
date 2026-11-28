@@ -114,7 +114,37 @@ void main() {
     private val savedClear = BufferUtils.createFloatBuffer(16)
     private var active = false
 
-    override val available: Boolean get() = !failed
+    private val irisPipelineMethod: java.lang.reflect.Method? by lazy {
+        try {
+            val irisCls = Class.forName("net.coderbot.iris.Iris")
+            val getMgr = irisCls.getMethod("getPipelineManager")
+            val mgr = getMgr.invoke(null) ?: return@lazy null
+            mgr.javaClass.getMethod("getPipelineNullable")
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private val irisManagerGetter: java.lang.reflect.Method? by lazy {
+        try {
+            Class.forName("net.coderbot.iris.Iris").getMethod("getPipelineManager")
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /** Check whether Angelica/Iris shader pipeline is currently active. */
+    private fun isIrisShaderActive(): Boolean = try {
+        val getMgr = irisManagerGetter ?: return false
+        val getPipe = irisPipelineMethod ?: return false
+        val mgr = getMgr.invoke(null) ?: return false
+        val pipe = getPipe.invoke(mgr) ?: return false
+        !pipe.javaClass.name.contains("FixedFunction", ignoreCase = true)
+    } catch (_: Throwable) {
+        false
+    }
+
+    override val available: Boolean get() = !failed && !isIrisShaderActive()
 
     /** 出错后整局关掉发光（日志里会写原因），保证歌词本身照常显示 */
     override fun disable(reason: Throwable) {
