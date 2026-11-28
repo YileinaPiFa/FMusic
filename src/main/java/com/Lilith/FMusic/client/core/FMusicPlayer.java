@@ -26,6 +26,7 @@ import com.Lilith.FMusic.Config;
 import com.Lilith.FMusic.client.core.objs.PlayTaskObj;
 import com.Lilith.FMusic.client.core.player.decoder.BuffPack;
 import com.Lilith.FMusic.client.core.player.decoder.IDecoder;
+import com.Lilith.FMusic.client.core.player.decoder.flac.FlacDecoder;
 import com.Lilith.FMusic.client.core.player.decoder.m4a.M4ADecoder;
 import com.Lilith.FMusic.client.core.player.decoder.mp3.Mp3Decoder;
 import com.Lilith.FMusic.client.core.player.decoder.ogg.OggDecoder;
@@ -429,10 +430,20 @@ public class FMusicPlayer extends InputStream {
 
                 byte[] head = new byte[4];
                 content.mark(4);
-                content.read(head);
+                int headRead = 0;
+                while (headRead < head.length) {
+                    int n = content.read(head, headRead, head.length - headRead);
+                    if (n < 0) {
+                        break;
+                    }
+                    headRead += n;
+                }
                 content.reset();
 
-                if (head[0] == 0 && head[1] == 0 && head[2] == 0 && head[3] == 0x1c) {
+                if (head[0] == 'f' && head[1] == 'L' && head[2] == 'a' && head[3] == 'C') {
+                    decoder = new FlacDecoder(this);
+                    FMusicLog.debug(LOGGER, "Audio format: FLAC");
+                } else if (head[0] == 0 && head[1] == 0 && head[2] == 0 && head[3] == 0x1c) {
                     decoder = new M4ADecoder(this);
                     FMusicLog.debug(LOGGER, StatCollector.translateToLocal("fmusic.log.player.fmt_m4a"));
                 } else if (head[0] == 'I' && head[1] == 'D' && head[2] == '3') {

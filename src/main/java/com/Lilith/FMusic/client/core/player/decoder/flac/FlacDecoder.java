@@ -183,7 +183,7 @@ public final class FlacDecoder implements AutoCloseable, IDecoder {
         while (readAndHandleMetadataBlock() != null) {
 
         }
-        int bytesPerSample = streamInfo.sampleDepth / 8;
+        int bytesPerSample = Math.max(2, streamInfo.sampleDepth / 8);
         samples = new int[streamInfo.numChannels][65536];
         sampleBytes = new byte[65536 * streamInfo.numChannels * bytesPerSample];
 
