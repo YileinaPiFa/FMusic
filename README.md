@@ -1,5 +1,7 @@
 # FMusic
 
+```感谢Claude opus 5.5的辛勤付出```
+
 > **改进版说明**：基于 [czqwq/FMusic](https://github.com/czqwq/FMusic) 修改：
 > - 网易云接口已切换至 `api.ylnpf.cn`，**无需登录 / 开通 VIP 即可直接畅听 VIP 歌曲**（客户端与服务端点歌均生效）。
 > - 修复了单次按键触发多个重复字母输入（如按 `i` 输入 `iii`）的 Bug。
