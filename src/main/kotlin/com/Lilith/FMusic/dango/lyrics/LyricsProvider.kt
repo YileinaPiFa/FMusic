@@ -193,17 +193,14 @@ object LyricsProvider {
         var lrcText: String? = null
         var yrcText: String? = null
         var transText: String? = null
-        val urls = listOf(
-            "https://music.163.com/api/song/lyric/v1?id=$id&cp=false&lv=0&kv=0&tv=0&rv=0&yv=0&ytv=0&yrv=0",
-            "https://music.163.com/api/song/lyric?id=$id&lv=-1&kv=-1&tv=-1&yv=-1",
-        )
-        for (url in urls) {
+        val endpoints = listOf("/lyric/new", "/lyric")
+        for (endpoint in endpoints) {
             if (lrcText != null && yrcText != null) break
             try {
-                val body = httpGet(url, referer = "https://music.163.com/") ?: continue
-                val root = JsonParser().parse(body)
-                if (!root.isJsonObject) continue
-                val o = root.asJsonObject
+                val o = com.Lilith.FMusic.dango.music.NeteaseEnhancedClient.postJson(
+                    endpoint,
+                    mapOf("id" to id.toString()),
+                ) ?: continue
                 if (lrcText == null) lrcText = lyricField(o, "lrc")
                 if (yrcText == null) yrcText = lyricField(o, "yrc")
                 if (transText == null) transText = lyricField(o, "tlyric")

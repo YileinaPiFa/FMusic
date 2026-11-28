@@ -130,7 +130,7 @@ object NeteaseApi {
         if (userId != 0L) return userId
         if (loggedIn) {
             try {
-                val o = getJson("https://music.163.com/api/nuser/account/get")
+                val o = NeteaseEnhancedClient.postJson("/user/account", cookie = cookie())
                 val profile = o?.get("profile") as? JsonObject
                 val account = o?.get("account") as? JsonObject
                 val id = profile?.get("userId")?.asLong ?: account?.get("id")?.asLong ?: 0L
@@ -164,7 +164,11 @@ object NeteaseApi {
     fun userPlaylists(): List<NeteasePlaylist> {
         val uid = resolveUser()
         if (uid == 0L) return emptyList()
-        val o = getJson("https://music.163.com/api/user/playlist/?uid=$uid&limit=1000&offset=0") ?: return emptyList()
+        val o = NeteaseEnhancedClient.postJson(
+            "/user/playlist",
+            mapOf("uid" to uid.toString(), "limit" to "1000", "offset" to "0"),
+            cookie = cookie(),
+        ) ?: return emptyList()
         val arr = o.getAsJsonArray("playlist") ?: return emptyList()
         return arr.mapNotNull { el ->
             if (!el.isJsonObject) return@mapNotNull null
@@ -184,7 +188,11 @@ object NeteaseApi {
     fun editablePlaylists(): List<NeteasePlaylist> {
         val uid = resolveUser()
         if (uid == 0L) return emptyList()
-        val o = getJson("https://music.163.com/api/user/playlist/?uid=$uid&limit=1000&offset=0") ?: return emptyList()
+        val o = NeteaseEnhancedClient.postJson(
+            "/user/playlist",
+            mapOf("uid" to uid.toString(), "limit" to "1000", "offset" to "0"),
+            cookie = cookie(),
+        ) ?: return emptyList()
         val arr = o.getAsJsonArray("playlist") ?: return emptyList()
         return arr.mapNotNull { el ->
             val p = el.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
@@ -198,19 +206,19 @@ object NeteaseApi {
     /** 往自己的歌单里加一首：true = 加上了，false = 本来就在里面（网易云回 502） */
     fun addToPlaylist(playlistId: Long, trackId: Long): Boolean {
         if (!loggedIn) throw SourceAccessException("Log in to NetEase Cloud Music first.")
-        val body = JsonObject().apply {
-            addProperty("op", "add"); addProperty("pid", playlistId.toString())
-            addProperty("trackIds", "[$trackId]"); addProperty("imme", "true"); addProperty("csrf_token", csrf())
-        }
-        val res = NeteaseLogin.weapi("https://music.163.com/weapi/playlist/manipulate/tracks", body.toString(), cookieHeader())
-            ?: throw SourceAccessException("NetEase Cloud Music did not respond. Please retry.")
-        val root = JsonParser().parse(res.first)
-        val o = if (root.isJsonObject) root.asJsonObject else throw SourceAccessException("NetEase Cloud Music returned an incomplete response. Please retry.")
-        return when (o.get("code")?.takeIf { it.isJsonPrimitive }?.asInt) {
+        val o = NeteaseEnhancedClient.postJson(
+            "/playlist/tracks",
+            mapOf("op" to "add", "pid" to playlistId.toString(), "tracks" to trackId.toString()),
+            cookie = cookie(),
+        ) ?: throw SourceAccessException("NetEase Cloud Music did not respond. Please retry.")
+        val bodyObj = o.get("body")?.takeIf { it.isJsonObject }?.asJsonObject
+        val code = bodyObj?.get("code")?.takeIf { it.isJsonPrimitive }?.asInt
+            ?: o.get("code")?.takeIf { it.isJsonPrimitive }?.asInt
+        return when (code) {
             200 -> true
             502 -> false
             else -> {
-                DangoLogger.warn("NetEase playlist add failed: code {}", codeOf(o))
+                DangoLogger.warn("NetEase playlist add failed: code {}", code ?: codeOf(o))
                 throw SourceAccessException("NetEase Cloud Music could not add the song. Please retry.")
             }
         }
@@ -218,8 +226,11 @@ object NeteaseApi {
 
     /** 歌单里的全部歌曲：详情接口给出全部 ID，前一部分直接带歌曲信息，剩下的分批补齐 */
     fun playlistTracks(playlistId: Long): List<NeteaseTrack> {
-        // 详情只要前 200 首的完整信息：回包小、来得快，界面能马上先显示；剩下的按 ID 分批补
-        val o = getJson("https://music.163.com/api/v6/playlist/detail?id=$playlistId&n=200&s=0") ?: return emptyList()
+        val o = NeteaseEnhancedClient.postJson(
+            "/playlist/detail",
+            mapOf("id" to playlistId.toString()),
+            cookie = cookie(),
+        ) ?: return emptyList()
         val pl = o.get("playlist") as? JsonObject ?: return emptyList()
         val known = LinkedHashMap<Long, NeteaseTrack>()
         pl.getAsJsonArray("tracks")?.forEach { el ->
@@ -241,7 +252,11 @@ object NeteaseApi {
         publishReady()
         for (batch in missing.chunked(200)) {
             try {
-                val res = getJson("https://music.163.com/api/song/detail?ids=" + enc(batch.joinToString(",", "[", "]")))
+                val res = NeteaseEnhancedClient.postJson(
+                    "/song/detail",
+                    mapOf("ids" to batch.joinToString(",")),
+                    cookie = cookie(),
+                )
                 res?.getAsJsonArray("songs")?.forEach { el ->
                     if (el.isJsonObject) NeteaseTrack.parse(el.asJsonObject)?.let { known[it.id] = it }
                 }
@@ -256,11 +271,11 @@ object NeteaseApi {
     fun lyrics(track: NeteaseTrack): com.Lilith.FMusic.dango.lyrics.Lyrics? = NeteaseLyrics(
         cloud = { id ->
             if (!loggedIn) null else {
-                val uid = resolveUser()
-                if (uid <= 0) null else NeteasePlayerRequest.cloudLyric(JsonObject().apply {
-                    addProperty("userId", uid); addProperty("songId", id)
-                    addProperty("lv", -1); addProperty("kv", -1)
-                }, cookieHeader())
+                NeteaseEnhancedClient.postJson(
+                    "/lyric/new",
+                    mapOf("id" to id.toString()),
+                    cookie = cookie(),
+                )
             }
         },
         catalog = { com.Lilith.FMusic.dango.lyrics.LyricsProvider.neteaseLyricById(it) },
@@ -277,7 +292,7 @@ object NeteaseApi {
         val songs = LinkedHashMap<Long, NeteaseTrack>()
         var offset = 0
         repeat(400) {
-            val root = account("https://music.163.com/weapi/v1/cloud/get", JsonObject().apply { addProperty("limit", 200); addProperty("offset", offset) })
+            val root = gatewayAccount("/user/cloud", mapOf("limit" to "200", "offset" to offset.toString()))
                 ?: throw SourceAccessException("Unable to load the NetEase cloud drive. Please retry or log in again.")
             val rows = root.array("data")
             var added = 0
@@ -299,9 +314,8 @@ object NeteaseApi {
         if (!loggedIn || ids.isEmpty()) return emptyList()
         val results = ArrayList<NeteaseTrack>()
         for (batch in ids.chunked(200)) {
-            val root = account("https://music.163.com/weapi/v1/cloud/get/byids", JsonObject().apply {
-                add("songIds", com.google.gson.JsonArray().apply { batch.forEach { add(com.google.gson.JsonPrimitive(it.toString())) } })
-            }) ?: throw SourceAccessException("Unable to load the NetEase cloud drive. Please retry or log in again.")
+            val root = gatewayAccount("/user/cloud/detail", mapOf("id" to batch.joinToString(",")))
+                ?: throw SourceAccessException("Unable to load the NetEase cloud drive. Please retry or log in again.")
             results += tracksOf(root.getAsJsonArray("data")).onEach { it.cloud = true }
         }
         return results
@@ -309,7 +323,7 @@ object NeteaseApi {
 
     /** 首页推荐歌单（不需要登录） */
     fun recommendPlaylists(): List<NeteasePlaylist> {
-        val o = getJson("https://music.163.com/api/personalized/playlist?limit=30") ?: return emptyList()
+        val o = NeteaseEnhancedClient.getJson("/personalized", mapOf("limit" to "30")) ?: return emptyList()
         val arr = o.getAsJsonArray("result") ?: return emptyList()
         return arr.mapNotNull { el ->
             val p = el as? JsonObject ?: return@mapNotNull null
@@ -325,7 +339,7 @@ object NeteaseApi {
 
     /** 排行榜（飙升榜、新歌榜、热歌榜……） */
     fun toplists(): List<NeteasePlaylist> {
-        val o = getJson("https://music.163.com/api/toplist") ?: return emptyList()
+        val o = NeteaseEnhancedClient.getJson("/toplist") ?: return emptyList()
         val arr = o.getAsJsonArray("list") ?: return emptyList()
         return arr.mapNotNull { el ->
             val p = el as? JsonObject ?: return@mapNotNull null
@@ -345,34 +359,29 @@ object NeteaseApi {
     const val DAILY_ID = -163_001L
     const val FM_ID = -163_002L
 
-    /** 带登录信息的 weapi 请求；返回整个回包（code 不是 200 时为 null） */
-    private fun account(url: String, body: JsonObject): JsonObject? {
+    /** Gateway account helper with cookie and code == 200 check. */
+    private fun gatewayAccount(endpoint: String, params: Map<String, String> = emptyMap()): JsonObject? {
         if (!loggedIn) return null
-        body.addProperty("csrf_token", csrf())
-        val res = NeteaseLogin.weapi(url, body.toString(), cookieHeader()) ?: return null
-        val root = JsonParser().parse(res.first)
-        val o = if (root.isJsonObject) root.asJsonObject else return null
+        val o = NeteaseEnhancedClient.postJson(endpoint, params, cookie = cookie()) ?: return null
         if (o.get("code")?.takeIf { it.isJsonPrimitive }?.asInt != 200) {
-            DangoLogger.warn("NetEase {} failed: code {}", url.substringAfter("/weapi/").substringBefore('?'), codeOf(o))
+            DangoLogger.warn("NetEase {} failed: code {}", endpoint, codeOf(o))
             return null
         }
         return o
     }
-
-    private fun csrf() = cookie().split(';').map { it.trim() }.firstOrNull { it.startsWith("__csrf=") }?.substringAfter('=').orEmpty()
 
     private fun tracksOf(arr: com.google.gson.JsonArray?): List<NeteaseTrack> =
         arr?.mapNotNull { if (it.isJsonObject) NeteaseTrack.parse(it.asJsonObject) else null } ?: emptyList()
 
     /** 每日推荐的 30 首（每天早上 6 点换） */
     fun dailySongs(): List<NeteaseTrack> {
-        val o = account("https://music.163.com/weapi/v3/discovery/recommend/songs", JsonObject()) ?: return emptyList()
+        val o = gatewayAccount("/recommend/songs") ?: return emptyList()
         return tracksOf((o.get("data") as? JsonObject)?.getAsJsonArray("dailySongs"))
     }
 
     /** 私人 FM：每次给几首，放完再要 */
     fun personalFm(): List<NeteaseTrack> {
-        val o = account("https://music.163.com/weapi/v1/radio/get", JsonObject()) ?: return emptyList()
+        val o = gatewayAccount("/personal_fm") ?: return emptyList()
         return tracksOf(o.getAsJsonArray("data"))
     }
 
@@ -398,14 +407,13 @@ object NeteaseApi {
         likedAt = System.currentTimeMillis()
         val uid = resolveUser()
         if (uid == 0L) return
-        val o = account("https://music.163.com/weapi/song/like/get", JsonObject().apply { addProperty("uid", uid.toString()) }) ?: return
+        val o = gatewayAccount("/likelist", mapOf("uid" to uid.toString())) ?: return
         liked = o.getAsJsonArray("ids")?.mapNotNull { el -> el.takeIf { it.isJsonPrimitive }?.asString?.toLongOrNull() }?.toHashSet() ?: emptySet()
     }
 
     /** 加 / 取消红心；成功返回 true */
     fun setLiked(id: Long, like: Boolean): Boolean {
-        val o = account("https://music.163.com/weapi/radio/like?alg=itembased&trackId=$id&time=3",
-            JsonObject().apply { addProperty("trackId", id.toString()); addProperty("like", like) }) ?: return false
+        val o = gatewayAccount("/like", mapOf("id" to id.toString(), "like" to like.toString())) ?: return false
         if (o.get("code")?.asInt != 200) return false
         val now = HashSet(liked ?: emptySet())
         if (like) now.add(id) else now.remove(id)
@@ -422,12 +430,6 @@ object NeteaseApi {
     @Volatile var lastSearchError: String = ""
         private set
 
-    /** 带登录信息的 cookie 头（weapi 请求用） */
-    private fun cookieHeader(): String {
-        val c = cookie()
-        return if (c.isEmpty()) "os=pc; appver=2.10.13" else "$c; os=pc; appver=2.10.13"
-    }
-
     private fun songsOf(o: JsonObject?): List<NeteaseTrack>? {
         val result = o?.get("result") as? JsonObject ?: return null
         val arr = result.getAsJsonArray("songs") ?: return emptyList()
@@ -438,10 +440,7 @@ object NeteaseApi {
         o?.get("code")?.takeIf { !it.isJsonNull }?.asString ?: "no response"
 
     /**
-     * 搜歌。网易云经常限制某个接口，所以依次试：
-     *   1. cloudsearch（直接带封面、时长）
-     *   2. weapi 加密版 cloudsearch（和网页版一样的请求方式，最不容易被拦）
-     *   3. 老的网页搜索 + 详情接口补全
+     * 搜歌：统一经由网关的 /cloudsearch（失败时回退 /search + /song/detail 补全）。
      */
     fun search(keyword: String, limit: Int = 50): List<NeteaseTrack> {
         if (keyword.isBlank()) return emptyList()
@@ -450,7 +449,11 @@ object NeteaseApi {
 
         // 1. cloudsearch
         try {
-            val o = getJson("https://music.163.com/api/cloudsearch/pc?s=" + enc(q) + "&type=1&offset=0&limit=$limit")
+            val o = NeteaseEnhancedClient.postJson(
+                "/cloudsearch",
+                mapOf("keywords" to q, "type" to "1", "offset" to "0", "limit" to limit.toString()),
+                cookie = cookie(),
+            )
             val songs = songsOf(o)
             if (!songs.isNullOrEmpty()) return done(songs)
             if (songs == null) errors += "cloudsearch " + codeOf(o)
@@ -458,36 +461,24 @@ object NeteaseApi {
             errors += "cloudsearch " + e.javaClass.simpleName
         }
 
-        // 2. weapi cloudsearch
+        // 2. fallback /search + /song/detail
         try {
-            val body = JsonObject().apply {
-                addProperty("s", q)
-                addProperty("type", "1")
-                addProperty("limit", limit.toString())
-                addProperty("offset", "0")
-                addProperty("total", "true")
-                addProperty("csrf_token", "")
-            }.toString()
-            val res = NeteaseLogin.weapi("https://music.163.com/weapi/cloudsearch/get/web", body, cookieHeader())
-            val root = res?.first?.let { JsonParser().parse(it) }
-            val o = if (root != null && root.isJsonObject) root.asJsonObject else null
-            val songs = songsOf(o)
-            if (!songs.isNullOrEmpty()) return done(songs)
-            if (songs == null) errors += "weapi " + codeOf(o)
-        } catch (e: Exception) {
-            errors += "weapi " + e.javaClass.simpleName
-        }
-
-        // 3. 老接口：先搜 ID，再用详情补全封面、时长
-        try {
-            val o = getJson("https://music.163.com/api/search/get/web?s=" + enc(q) + "&type=1&offset=0&limit=$limit")
+            val o = NeteaseEnhancedClient.postJson(
+                "/search",
+                mapOf("keywords" to q, "type" to "1", "offset" to "0", "limit" to limit.toString()),
+                cookie = cookie(),
+            )
             val basic = songsOf(o)
             if (basic == null) {
-                errors += "web " + codeOf(o)
+                errors += "search " + codeOf(o)
             } else if (basic.isNotEmpty()) {
                 val detailed = HashMap<Long, NeteaseTrack>()
                 try {
-                    val res = getJson("https://music.163.com/api/song/detail?ids=" + enc(basic.joinToString(",", "[", "]") { it.id.toString() }))
+                    val res = NeteaseEnhancedClient.postJson(
+                        "/song/detail",
+                        mapOf("ids" to basic.joinToString(",") { it.id.toString() }),
+                        cookie = cookie(),
+                    )
                     res?.getAsJsonArray("songs")?.forEach { el ->
                         if (el.isJsonObject) NeteaseTrack.parse(el.asJsonObject)?.let { detailed[it.id] = it }
                     }
@@ -496,10 +487,9 @@ object NeteaseApi {
                 return done(basic.map { t -> detailed[t.id]?.takeIf { it.coverUrl.isNotEmpty() } ?: t })
             }
         } catch (e: Exception) {
-            errors += "web " + e.javaClass.simpleName
+            errors += "search " + e.javaClass.simpleName
         }
 
-        // 三个接口都没拿到结果：都正常返回只是没歌 → 没有结果；否则显示失败原因
         lastSearchError = errors.joinToString(", ")
         if (errors.isNotEmpty()) DangoLogger.warn("NetEase search failed: {}", lastSearchError)
         return emptyList()
@@ -552,25 +542,46 @@ object NeteaseApi {
             }
             if (preview != null) return preview
             unsupported?.let { throw it }
-        } else playerUrl(track.id, quality = quality, active = active)?.let { return it }
+        } else {
+            NeteaseEnhancedClient.resolveMetingUrl(track.id, quality, active)?.let { return it }
+            playerUrl(track.id, quality = quality, active = active)?.let { return it }
+        }
         if (!active()) throw java.util.concurrent.CancellationException()
         // 私人上传没有公共曲库替代项；换成另一首会让用户误以为自己的上传播放成功。
         if (track.cloud) throw SourceAccessException("No playable cloud audio was returned. Check this upload in the official NetEase client.")
         alternativeVersion(track.id)?.let { alt ->
             if (!active()) throw java.util.concurrent.CancellationException()
-            playerUrl(alt, quality = quality, active = active)?.let { found -> return SongUrl(found.url, found.trialOnly, found.gainDb, found.peak, replaced = true, quality = found.quality) }
+            NeteaseEnhancedClient.resolveMetingUrl(alt, quality, active)?.let { metingAlt ->
+                return SongUrl(metingAlt.url, false, metingAlt.gainDb, metingAlt.peak, replaced = true, quality = metingAlt.quality)
+            }
+            playerUrl(alt, quality = quality, active = active)?.let { altDirect ->
+                return SongUrl(altDirect.url, altDirect.trialOnly, altDirect.gainDb, altDirect.peak, replaced = true, quality = altDirect.quality)
+            }
         }
-        return SongUrl("https://music.163.com/song/media/outer/url?id=${track.id}.mp3", false)
+        return null
     }
 
     private fun playerUrl(id: Long, aliases: List<Long> = emptyList(), quality: NeteaseQuality = NeteaseQuality.LOSSLESS, active: () -> Boolean = { true }): SongUrl? = NeteasePlayback({ stage, body ->
-        if (stage == "v1") NeteasePlayerRequest.post(body, cookieHeader())
-        else getJson("https://music.163.com/api/song/enhance/player/url?ids=" + enc("[$id]") + "&br=" + body.number("br"))
+        if (stage == "v1") {
+            NeteaseEnhancedClient.postJson(
+                "/song/url/v1",
+                mapOf("id" to id.toString(), "level" to body.text("level")),
+                cookie = cookie(),
+                active = active,
+            )
+        } else {
+            NeteaseEnhancedClient.postJson(
+                "/song/url",
+                mapOf("id" to id.toString(), "br" to body.number("br").toString()),
+                cookie = cookie(),
+                active = active,
+            )
+        }
     }, loggedIn).resolve(id, aliases, quality, active)
 
     /** 变灰的歌（privileges.st < 0）里网易云推荐的替代版本 id；没有就是 null */
     private fun alternativeVersion(id: Long): Long? = try {
-        val o = getJson("https://music.163.com/api/v3/song/detail?c=" + enc("[{\"id\":$id}]"))
+        val o = NeteaseEnhancedClient.postJson("/song/detail", mapOf("ids" to id.toString()), cookie = cookie())
         val st = (o?.getAsJsonArray("privileges")?.firstOrNull() as? JsonObject)?.get("st")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0
         val rcmd = (o?.getAsJsonArray("songs")?.firstOrNull() as? JsonObject)?.get("noCopyrightRcmd")
         val alt = if (rcmd != null && rcmd.isJsonObject) rcmd.asJsonObject.get("songId")?.takeIf { it.isJsonPrimitive }?.asString?.toLongOrNull() else null
@@ -595,7 +606,7 @@ object NeteaseApi {
 
     /** 歌手信息和热门歌曲（不用登录） */
     fun artist(id: Long): SourceArtist? {
-        val o = getJson("https://music.163.com/api/v1/artist/$id") ?: return null
+        val o = NeteaseEnhancedClient.getJson("/artists", mapOf("id" to id.toString())) ?: return null
         val a = o.get("artist") as? JsonObject ?: return null
         val alias = ArrayList<String>()
         (a.get("alias") as? com.google.gson.JsonArray)?.forEach { if (it.isJsonPrimitive) it.asString.takeIf { s -> s.isNotBlank() }?.let(alias::add) }
@@ -618,7 +629,10 @@ object NeteaseApi {
         val out = ArrayList<NeteasePlaylist>()
         var offset = 0
         while (offset < 300) {
-            val o = getJson("https://music.163.com/api/artist/albums/$id?limit=100&offset=$offset") ?: break
+            val o = NeteaseEnhancedClient.getJson(
+                "/artist/album",
+                mapOf("id" to id.toString(), "limit" to "100", "offset" to offset.toString()),
+            ) ?: break
             val arr = o.getAsJsonArray("hotAlbums") ?: break
             for (el in arr) {
                 if (!el.isJsonObject) continue
@@ -634,7 +648,7 @@ object NeteaseApi {
 
     /** 专辑里的歌（歌曲自己没带封面的用专辑封面） */
     fun albumTracks(albumId: Long): List<NeteaseTrack> {
-        val o = getJson("https://music.163.com/api/v1/album/$albumId") ?: return emptyList()
+        val o = NeteaseEnhancedClient.getJson("/album", mapOf("id" to albumId.toString())) ?: return emptyList()
         val cover = (o.get("album") as? JsonObject)?.str("picUrl").orEmpty()
         return tracksOf(o.getAsJsonArray("songs")).onEach { if (it.coverUrl.isEmpty()) it.coverUrl = cover }
     }
@@ -642,31 +656,25 @@ object NeteaseApi {
     /** 按名字找歌手 ID（歌曲里没带歌手 ID 时用）：名字完全一样的优先，没有就取第一个；找不到返回 0 */
     fun findArtist(name: String): Long {
         if (name.isBlank()) return 0L
-        val o = getJson("https://music.163.com/api/cloudsearch/pc?s=" + enc(name.trim()) + "&type=100&offset=0&limit=10") ?: return 0L
+        val o = NeteaseEnhancedClient.getJson(
+            "/cloudsearch",
+            mapOf("keywords" to name.trim(), "type" to "100", "offset" to "0", "limit" to "10"),
+        ) ?: return 0L
         val list = (o.get("result") as? JsonObject)?.getAsJsonArray("artists") ?: return 0L
         val found = list.mapNotNull { if (it.isJsonObject) it.asJsonObject else null }
         val exact = found.firstOrNull { it.str("name").equals(name.trim(), ignoreCase = true) } ?: found.firstOrNull()
         return exact?.str("id")?.toLongOrNull() ?: 0L
     }
 
-    // ---------------------------------------------------------------- HTTP
+    // ---------------------------------------------------------------- HTTP (CDN media & cover downloads)
 
-    private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
-
-    private fun getJson(url: String): JsonObject? {
-        val bytes = request(url, accept = "application/json") ?: return null
-        val root = JsonParser().parse(String(bytes, StandardCharsets.UTF_8))
-        return if (root.isJsonObject) root.asJsonObject else null
-    }
-
-    /** 下载（跟随重定向，包括 http↔https）；只对 music.163.com 带 cookie */
+    /** Download CDN media/cover bytes (follows redirects including http <-> https). */
     fun request(url: String, accept: String = "*/*", maxBytes: Int = 64 * 1024 * 1024, active: () -> Boolean = { true }): ByteArray? = try {
         requestOnce(url, accept, maxBytes, active)
     } catch (e: java.net.SocketException) {
-        // 网易云偶尔直接把连接断掉（Connection reset）：等一下再试一次，大多就好了
         if (!(e.message ?: "").contains("reset", ignoreCase = true)) throw e
         if (!active()) throw java.util.concurrent.CancellationException()
-        DangoLogger.warn("NetEase connection reset, retrying once")
+        DangoLogger.warn("NetEase media connection reset, retrying once")
         Thread.sleep(400)
         requestOnce(url, accept, maxBytes, active)
     }
@@ -683,11 +691,6 @@ object NeteaseApi {
                 conn.setRequestProperty("User-Agent", UA)
                 conn.setRequestProperty("Accept", accept)
                 conn.setRequestProperty("Accept-Encoding", "identity")
-                if (URL(current).host.endsWith("music.163.com")) {
-                    conn.setRequestProperty("Referer", "https://music.163.com/")
-                    val c = cookie()
-                    conn.setRequestProperty("Cookie", if (c.isEmpty()) "os=pc; appver=2.10.13" else "$c; os=pc; appver=2.10.13")
-                }
                 val code = conn.responseCode
                 if (code in 300..399) {
                     val loc = conn.getHeaderField("Location") ?: return null
@@ -747,8 +750,11 @@ object NeteaseApi {
     fun songComments(trackId: Long, offset: Int): CommentPage {
         if (trackId <= 0) throw SourceAccessException("Invalid song ID")
         val safeOffset = offset.coerceAtLeast(0)
-        val o = getJson("https://music.163.com/api/v1/resource/comments/R_SO_4_$trackId?limit=$COMMENT_PAGE_SIZE&offset=$safeOffset")
-            ?: throw SourceAccessException("Could not load comments")
+        val o = NeteaseEnhancedClient.postJson(
+            "/comment/music",
+            mapOf("id" to trackId.toString(), "limit" to COMMENT_PAGE_SIZE.toString(), "offset" to safeOffset.toString()),
+            cookie = cookie(),
+        ) ?: throw SourceAccessException("Could not load comments")
         if (o.number("code") != 200L) throw SourceAccessException("Could not load comments")
         val comments = (o.get("comments") as? com.google.gson.JsonArray)?.mapNotNull { element ->
             if (element.isJsonObject) parseComment(element.asJsonObject) else null
@@ -778,80 +784,80 @@ object NeteaseApi {
         )
     }
 
-    /** 发表评论（[parent] > 0 时是回复某条评论） */
-    private fun writeComment(path: String, trackId: Long, content: String, parent: Long): Boolean {
+    /** 给歌曲发一条顶层评论 */
+    fun addComment(trackId: Long, content: String): Boolean {
         if (trackId <= 0) throw SourceAccessException("Invalid song ID")
         val text = content.trim()
         if (text.isEmpty()) throw SourceAccessException("The comment is empty.")
         if (text.length > COMMENT_MAX_LENGTH) throw SourceAccessException("Comment too long (max 140 characters).")
-        val body = JsonObject().apply {
-            addProperty("threadId", commentThread(trackId))
-            addProperty("content", text)
-            if (parent > 0) addProperty("commentId", parent)
-        }
-        weapiComment(path, body)
+        gatewayComment(
+            "/comment",
+            mapOf("t" to "1", "type" to "0", "id" to trackId.toString(), "content" to text),
+        )
         return true
     }
 
-    /** 给歌曲发一条顶层评论 */
-    fun addComment(trackId: Long, content: String): Boolean =
-        writeComment("/weapi/v1/resource/comments/add", trackId, content, 0L)
-
     /** 回复某条评论 */
     fun replyComment(trackId: Long, commentId: Long, content: String): Boolean {
+        if (trackId <= 0) throw SourceAccessException("Invalid song ID")
         if (commentId <= 0) throw SourceAccessException("Invalid comment ID")
-        return writeComment("/weapi/resource/comments/reply", trackId, content, commentId)
+        val text = content.trim()
+        if (text.isEmpty()) throw SourceAccessException("The comment is empty.")
+        if (text.length > COMMENT_MAX_LENGTH) throw SourceAccessException("Comment too long (max 140 characters).")
+        gatewayComment(
+            "/comment",
+            mapOf("t" to "2", "type" to "0", "id" to trackId.toString(), "content" to text, "commentId" to commentId.toString()),
+        )
+        return true
     }
 
     /** 删除自己发的评论 */
     fun deleteComment(trackId: Long, commentId: Long): Boolean {
+        if (trackId <= 0) throw SourceAccessException("Invalid song ID")
         if (commentId <= 0) throw SourceAccessException("Invalid comment ID")
-        weapiComment("/weapi/resource/comments/delete", JsonObject().apply {
-            addProperty("threadId", commentThread(trackId))
-            addProperty("commentId", commentId)
-        })
+        gatewayComment(
+            "/comment",
+            mapOf("t" to "0", "type" to "0", "id" to trackId.toString(), "commentId" to commentId.toString()),
+        )
         return true
     }
 
-    /** 给评论点赞 / 取消点赞（点赞和取消是不同的接口路径，没有 type 参数） */
+    /** 给评论点赞 / 取消点赞 */
     fun likeComment(trackId: Long, commentId: Long, like: Boolean): Boolean {
+        if (trackId <= 0) throw SourceAccessException("Invalid song ID")
         if (commentId <= 0) throw SourceAccessException("Invalid comment ID")
-        weapiComment(if (like) "/weapi/v1/comment/like" else "/weapi/v1/comment/unlike", JsonObject().apply {
-            addProperty("threadId", commentThread(trackId))
-            addProperty("commentId", commentId)
-        })
+        gatewayComment(
+            "/comment/like",
+            mapOf(
+                "id" to trackId.toString(),
+                "cid" to commentId.toString(),
+                "t" to if (like) "1" else "0",
+                "type" to "0",
+            ),
+        )
         return true
     }
 
-    /**
-     * 评论写操作统一走 weapi（和网页版一致，需要登录 Cookie + csrf）。
-     * 只有 code 200 算成功，其余按常见错误翻译成用户能看懂的提示。
-     * 网易云偶尔会先回一个空包（风控/限频），空包重试一次再报错。
-     */
-    private fun weapiComment(path: String, body: JsonObject): JsonObject {
+    /** Comment write operations via NeteaseCloudMusicApiEnhanced gateway. */
+    private fun gatewayComment(endpoint: String, params: Map<String, String>): JsonObject {
         if (!loggedIn) throw SourceAccessException("Log in to NetEase first.")
-        body.addProperty("csrf_token", csrf())
-        var response: Pair<String, List<String>>? = null
+        var o: JsonObject? = null
         for (attempt in 0 until 2) {
-            response = NeteaseLogin.weapi("https://music.163.com$path", body.toString(), cookieHeader())
-            if (response != null && response.first.isNotBlank()) break
+            o = NeteaseEnhancedClient.postJson(endpoint, params, cookie = cookie())
+            if (o != null) break
             if (attempt == 0) {
                 DangoLogger.warn("NetEase comment request returned an empty response, retrying")
                 Thread.sleep(250)
             }
         }
-        val payload = response?.first?.takeIf { it.isNotBlank() }
-            ?: throw SourceAccessException("Could not reach NetEase. Please retry.")
-        val root = try { JsonParser().parse(payload) } catch (_: Exception) { null }
-        val o = if (root != null && root.isJsonObject) root.asJsonObject
-            else throw SourceAccessException("NetEase returned an unexpected response. Please retry.")
-        return when (val code = o.number("code")) {
-            200L -> o
+        val res = o ?: throw SourceAccessException("Could not reach NetEase. Please retry.")
+        return when (val code = res.number("code")) {
+            200L -> res
             301L, 302L -> throw SourceAccessException("NetEase login has expired. Please log in again.")
             400L -> throw SourceAccessException("The comment was rejected. Check its length and content.")
             502L -> throw SourceAccessException("The comment contains blocked words.")
             else -> {
-                DangoLogger.warn("NetEase comment failed: code={} message={}", code, o.text("message").ifEmpty { o.text("msg") })
+                DangoLogger.warn("NetEase comment failed: code={} message={}", code, res.text("message").ifEmpty { res.text("msg") })
                 throw SourceAccessException("Could not send the comment. Please retry.")
             }
         }

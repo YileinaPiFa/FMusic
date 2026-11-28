@@ -57,25 +57,27 @@ object NeteaseLogin {
 
     private fun run(my: Int) {
         try {
-            val keyResp = weapi("https://music.163.com/weapi/login/qrcode/unikey", """{"type":1}""")
-            val unikey = keyResp?.first?.let { JsonParser().parse(it).asJsonObject.get("unikey")?.asString }
+            val keyResp = NeteaseEnhancedClient.postJson("/login/qr/key")
+            val unikey = (keyResp?.get("data") as? com.google.gson.JsonObject)?.get("unikey")?.asString
+                ?: keyResp?.get("unikey")?.asString
             if (unikey.isNullOrEmpty()) {
                 if (my == session) state = State.ERROR
                 return
             }
             if (my != session) return
-            qrImage = makeQr("https://music.163.com/login?codekey=$unikey", 256)
+            val createResp = NeteaseEnhancedClient.postJson("/login/qr/create", mapOf("key" to unikey))
+            val qrUrl = (createResp?.get("data") as? com.google.gson.JsonObject)?.get("qrurl")?.asString
+                ?.takeIf { it.isNotBlank() }
+                ?: "https://music.163.com/login?codekey=$unikey"
+            qrImage = makeQr(qrUrl, 256)
             qrVersion++
             state = State.WAITING
 
             while (my == session) {
                 Thread.sleep(2000)
                 if (my != session) return
-                val resp = weapi(
-                    "https://music.163.com/weapi/login/qrcode/client/login",
-                    """{"key":"$unikey","type":1}""",
-                ) ?: continue
-                val code = JsonParser().parse(resp.first).asJsonObject.get("code")?.asInt ?: continue
+                val resp = NeteaseEnhancedClient.postJson("/login/qr/check", mapOf("key" to unikey)) ?: continue
+                val code = resp.get("code")?.takeIf { it.isJsonPrimitive }?.asInt ?: continue
                 when (code) {
                     801 -> state = State.WAITING
                     802 -> state = State.SCANNED
@@ -84,7 +86,8 @@ object NeteaseLogin {
                         return
                     }
                     803 -> {
-                        val cookie = extractCookie(resp.second)
+                        val rawCookie = resp.get("cookie")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+                        val cookie = extractGatewayCookie(rawCookie)
                         if (cookie.contains("MUSIC_U=")) {
                             NeteaseApi.saveCookie(cookie)
                             state = State.SUCCESS
@@ -99,6 +102,23 @@ object NeteaseLogin {
             DangoLogger.warn("NetEase QR login failed: {}", e.toString())
             if (my == session) state = State.ERROR
         }
+    }
+
+    /** Extract required NetEase auth cookies from gateway response cookie string. */
+    private fun extractGatewayCookie(rawCookie: String): String {
+        val wanted = setOf("MUSIC_U", "__csrf", "MUSIC_A_T", "MUSIC_R_T", "NMTID")
+        val found = LinkedHashMap<String, String>()
+        for (segment in rawCookie.split(';')) {
+            val kv = segment.trim()
+            val eq = kv.indexOf('=')
+            if (eq <= 0) continue
+            val name = kv.substring(0, eq).trim()
+            val value = kv.substring(eq + 1).trim()
+            if (name in wanted && value.isNotEmpty()) {
+                found[name] = value
+            }
+        }
+        return found.entries.joinToString("; ") { "${it.key}=${it.value}" }
     }
 
     /** 从 Set-Cookie 里挑出需要的登录 Cookie */

@@ -19,7 +19,7 @@ import java.util.Random;
 
 import net.minecraft.util.StatCollector;
 
-import com.Lilith.FMusic.netapi.NetiApiMain;
+import com.Lilith.FMusic.netapi.enhanced.NeteaseEnhancedApiMain;
 import com.Lilith.FMusic.server.api.kugou.KugouApiMain;
 import com.Lilith.FMusic.server.api.kugou.KugouHttpClient;
 import com.Lilith.FMusic.server.api.qqmusic.QQMusicApiMain;
@@ -264,9 +264,9 @@ public class FMusic {
         MusicSearch.start();
         SaveTask.start();
 
-        // 注册内置音乐API: netapi (网易云音乐)
+        // 注册内置音乐API: netapi (网易云音乐 - NeteaseCloudMusicApiEnhanced 网关)
         try {
-            IMusicApi api = new NetiApiMain();
+            IMusicApi api = new NeteaseEnhancedApiMain();
             MUSIC_APIS.put(api.getId(), api);
             FMusic.log.data(StatCollector.translateToLocalFormatted("fmusic.log.core.api_registered", api.getId()));
         } catch (Exception e) {
