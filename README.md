@@ -133,7 +133,7 @@ gradlew.bat build
 | 部分 | 来源 | 许可证 |
 |---|---|---|
 | 主体移植 | [AllMusic](https://github.com/Coloryr/AllMusic) (Coloryr) | GPL-3.0 (与本项目兼容) |
-| 内置音乐 API | [meting]((https://github.com/qijie233/meting-api-enhanced)) (Coloryr) | MIT (许可全文见 [LICENSE.netapi](https://github.com/qijie233/meting-api-enhanced?tab=MIT-1-ov-file)) |
+| 内置音乐 API | [meting](https://github.com/qijie233/meting-api-enhanced) (Coloryr) | MIT (许可全文见 [LICENSE.netapi](https://github.com/qijie233/meting-api-enhanced?tab=MIT-1-ov-file)) |
 | MP3 解码器 | javalayer (JavaZOOM) | LGPL |
 | OGG 解码器 | jcraft jogg/jorbis | LGPL |
 | FLAC 解码器 | Project Nayuki | LGPL |
